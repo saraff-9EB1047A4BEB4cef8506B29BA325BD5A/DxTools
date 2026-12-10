@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Threading;
 using DxTools.Core;
 using DxTools.App.ViewModels;
 using DxTools.Interop;
@@ -17,7 +18,10 @@ public sealed class TaskbarManager : IDisposable
     private readonly WindowCatalog _catalog;
     private readonly TrayMirrorService _trayMirror = new();
     private readonly List<TaskbarWindow> _windows = [];
-    private readonly List<IntPtr> _hiddenShellTaskbars = [];
+    private readonly HashSet<ShellTaskbarId> _hiddenShellTaskbars = [];
+    private readonly DispatcherTimer _shellTimer;
+    private ShellTaskbarId? _primaryTaskbar;
+    private Dictionary<ShellTaskbarId, bool> _secondaryTaskbars = [];
     private bool _disposed;
 
     public TaskbarManager(
@@ -36,6 +40,8 @@ public sealed class TaskbarManager : IDisposable
         _showSettings = showSettings ?? throw new ArgumentNullException(nameof(showSettings));
         _safeMode = safeMode;
         _catalog = new WindowCatalog(display, uiAccess);
+        _shellTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _shellTimer.Tick += OnShellTimerTick;
     }
 
     public void Rebuild()
@@ -45,8 +51,10 @@ public sealed class TaskbarManager : IDisposable
             return;
         }
 
-        CloseWindows();
-        RestoreShellTaskbars();
+        _shellTimer.Stop();
+        CloseWindows(_windows);
+        _windows.Clear();
+        RestoreShellTaskbars(_hiddenShellTaskbars);
 
         if (_safeMode || !_settings.EnableSecondaryTaskbar)
         {
@@ -59,8 +67,9 @@ public sealed class TaskbarManager : IDisposable
             return;
         }
 
-        var shellTaskbars = ShellTaskbars.FindSecondary();
-        var usedShellTaskbars = new HashSet<IntPtr>();
+        var (primary, shellTaskbars, visibility) = CaptureShellTaskbars();
+        _primaryTaskbar = primary;
+        _secondaryTaskbars = visibility;
 
         for (var index = 0; index < monitors.Count; index++)
         {
@@ -70,21 +79,12 @@ public sealed class TaskbarManager : IDisposable
             }
 
             var monitor = monitors[index];
-            var shellTaskbar = shellTaskbars.FirstOrDefault(
-                candidate => !usedShellTaskbars.Contains(candidate.Handle)
-                    && ContainsMonitor(candidate.Rect, monitor));
+            var monitorTaskbars = shellTaskbars.Where(bar => ContainsMonitor(bar.Rect, monitor)).ToArray();
+            var replacements = new List<TaskbarWindow>();
+            var hidden = new List<ShellTaskbarId>();
 
             try
             {
-                var useAppBar = shellTaskbar is null;
-
-                if (shellTaskbar is not null)
-                {
-                    ShellTaskbars.SetVisible(shellTaskbar.Handle, visible: false);
-                    _hiddenShellTaskbars.Add(shellTaskbar.Handle);
-                    usedShellTaskbars.Add(shellTaskbar.Handle);
-                }
-
                 var rows = Math.Clamp(_settings.SplitRows, 1, 3);
                 var columns = Math.Clamp(_settings.SplitColumns, 1, 3);
 
@@ -124,37 +124,115 @@ public sealed class TaskbarManager : IDisposable
                                 windowsChanged: RefreshAll,
                                 filterBounds: new Rect(left, top, width, cellHeightActual));
 
-                            var splitWindow = new TaskbarWindow(splitViewModel);
-                            splitWindow.Show();
-                            splitWindow.Place(monitor, false, bounds);
-                            _windows.Add(splitWindow);
+                            CreateReplacement(replacements, splitViewModel, monitor, useAppBar: false, bounds);
                         }
                     }
-
-                    continue;
+                }
+                else
+                {
+                    var viewModel = new TaskbarViewModel(
+                        _catalog,
+                        monitors,
+                        index,
+                        _icons,
+                        _showSettings,
+                        _settings.PinnedApps,
+                        _windowManager,
+                        contextMenusEnabled: _settings.EnableTaskbarContextMenu,
+                        autoHide: _settings.TaskbarAutoHide,
+                        trayMirror: _trayMirror,
+                        windowsChanged: RefreshAll);
+                    CreateReplacement(replacements, viewModel, monitor,
+                        useAppBar: primary is not null && monitorTaskbars.Length == 0);
                 }
 
-                var viewModel = new TaskbarViewModel(
-                    _catalog,
-                    monitors,
-                    index,
-                    _icons,
-                    _showSettings,
-                    _settings.PinnedApps,
-                    _windowManager,
-                    contextMenusEnabled: _settings.EnableTaskbarContextMenu,
-                    autoHide: _settings.TaskbarAutoHide,
-                    trayMirror: _trayMirror,
-                    windowsChanged: RefreshAll);
-                var window = new TaskbarWindow(viewModel);
-                window.Show();
-                window.Place(monitor, useAppBar);
-                _windows.Add(window);
+                // Commit the swap only after every replacement on this monitor is placed.
+                foreach (var bar in monitorTaskbars)
+                {
+                    if (!Win32Taskbar.IsWindowVisible(bar.Handle))
+                    {
+                        continue;
+                    }
+
+                    hidden.Add(bar.Id);
+                    _hiddenShellTaskbars.Add(bar.Id);
+                    if (!ShellTaskbars.TrySetVisible(bar.Id, visible: false))
+                    {
+                        throw new InvalidOperationException("Could not hide the Explorer secondary taskbar.");
+                    }
+                }
+
+                _windows.AddRange(replacements);
+                foreach (var id in hidden)
+                {
+                    visibility[id] = false;
+                }
             }
             catch (Exception ex)
             {
+                CloseWindows(replacements);
+                RestoreShellTaskbars(hidden);
                 DxLog.Exception($"Failed to create taskbar for monitor {monitor.DisplayName}.", ex);
             }
+        }
+
+        _shellTimer.Start();
+    }
+
+    private static void CreateReplacement(
+        List<TaskbarWindow> replacements,
+        TaskbarViewModel viewModel,
+        MonitorInfo monitor,
+        bool useAppBar,
+        WindowRect? bounds = null)
+    {
+        TaskbarWindow window;
+        try
+        {
+            window = new TaskbarWindow(viewModel);
+        }
+        catch
+        {
+            viewModel.Dispose();
+            throw;
+        }
+
+        replacements.Add(window);
+        window.Show();
+        window.Place(monitor, useAppBar, bounds);
+    }
+
+    private static (ShellTaskbarId? Primary, IReadOnlyList<ShellTaskbarInfo> Secondary,
+        Dictionary<ShellTaskbarId, bool> Visibility) CaptureShellTaskbars()
+    {
+        var primary = ShellTaskbars.FindPrimary()?.Id;
+        var secondary = ShellTaskbars.FindSecondary();
+        return (primary, secondary, secondary.ToDictionary(bar => bar.Id,
+            bar => Win32Taskbar.IsWindowVisible(bar.Handle)));
+    }
+
+    private void OnShellTimerTick(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            var (primary, _, visibility) = CaptureShellTaskbars();
+            // Secondary windows can arrive after the primary bar, or reappear with the same HWND.
+            if (primary != _primaryTaskbar || visibility.Count != _secondaryTaskbars.Count
+                || visibility.Any(pair => !_secondaryTaskbars.TryGetValue(pair.Key, out var wasVisible)
+                    || pair.Value != wasVisible))
+            {
+                Rebuild();
+            }
+        }
+        catch (Exception ex)
+        {
+            DxLog.Exception("Failed to reconcile taskbars after an Explorer change.", ex);
+            _shellTimer.Start();
         }
     }
 
@@ -180,19 +258,24 @@ public sealed class TaskbarManager : IDisposable
         return x >= monitor.X && x < monitor.Right && y >= monitor.Y && y < monitor.Bottom;
     }
 
-    private void RestoreShellTaskbars()
+    private void RestoreShellTaskbars(IEnumerable<ShellTaskbarId> taskbars)
     {
-        foreach (var handle in _hiddenShellTaskbars)
+        foreach (var id in taskbars.ToArray())
         {
-            ShellTaskbars.SetVisible(handle, visible: true);
+            if (!id.IsCurrent || ShellTaskbars.TrySetVisible(id, visible: true))
+            {
+                _hiddenShellTaskbars.Remove(id);
+            }
+            else
+            {
+                DxLog.Warn("Failed to restore an Explorer secondary taskbar.");
+            }
         }
-
-        _hiddenShellTaskbars.Clear();
     }
 
-    private void CloseWindows()
+    private static void CloseWindows(IEnumerable<TaskbarWindow> windows)
     {
-        foreach (var window in _windows)
+        foreach (var window in windows)
         {
             try
             {
@@ -203,13 +286,11 @@ public sealed class TaskbarManager : IDisposable
                 DxLog.Exception("Failed to close a taskbar window.", ex);
             }
         }
-
-        _windows.Clear();
     }
 
     public void EmergencyRestore()
     {
-        RestoreShellTaskbars();
+        RestoreShellTaskbars(_hiddenShellTaskbars);
     }
 
     public void Dispose()
@@ -220,7 +301,10 @@ public sealed class TaskbarManager : IDisposable
         }
 
         _disposed = true;
-        CloseWindows();
-        RestoreShellTaskbars();
+        _shellTimer.Stop();
+        _shellTimer.Tick -= OnShellTimerTick;
+        CloseWindows(_windows);
+        _windows.Clear();
+        RestoreShellTaskbars(_hiddenShellTaskbars);
     }
 }

@@ -5,12 +5,38 @@ namespace DxTools.Core;
 public static class AtomicFile
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly object WriteGate = new();
+    private static readonly HashSet<string> RestoredDirectories = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static void ImportAndProtect(string destination, Action import)
+    {
+        lock (WriteGate)
+        {
+            import();
+            RestoredDirectories.Add(Path.EndsInDirectorySeparator(destination)
+                ? destination : destination + Path.DirectorySeparatorChar);
+        }
+    }
 
     public static void WriteAllText(string path, string content)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(content);
 
+        lock (WriteGate)
+        {
+            var fullPath = Path.GetFullPath(path);
+            if (RestoredDirectories.Any(directory => fullPath.StartsWith(directory, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new IOException("Restart DxTools after importing a backup before saving changes.");
+            }
+
+            WriteCore(fullPath, content);
+        }
+    }
+
+    private static void WriteCore(string path, string content)
+    {
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory))
         {

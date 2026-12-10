@@ -32,6 +32,8 @@ public sealed class PrimaryTaskbarMenuService : IDisposable
     private readonly DispatcherTimer _rectTimer;
     private Window? _popupHost;
     private ContextMenu? _activeMenu;
+    private ShellTaskbarId? _activeTaskbar;
+    private string? _lastHookError;
     private bool _started;
     private bool _disposed;
 
@@ -53,7 +55,7 @@ public sealed class PrimaryTaskbarMenuService : IDisposable
         _windowsChanged = windowsChanged ?? throw new ArgumentNullException(nameof(windowsChanged));
         _source = HwndSource.FromHwnd(windowHandle);
         _source?.AddHook(WindowProcedure);
-        _rectTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _rectTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _rectTimer.Tick += (_, _) => RefreshTaskbarRect();
     }
 
@@ -70,70 +72,74 @@ public sealed class PrimaryTaskbarMenuService : IDisposable
             return;
         }
 
-        if (!_started && !Start())
+        if (_source is null)
         {
+            DxLog.Warn("Primary taskbar menu could not attach to the application window.");
             return;
         }
 
+        _rectTimer.Start();
         RefreshTaskbarRect();
     }
 
     public void RefreshTaskbarRect()
     {
+        if (_disposed || !_settings.EnablePrimaryTaskbarMenu || !_rectTimer.IsEnabled)
+        {
+            return;
+        }
+
+        var taskbar = ShellTaskbars.FindPrimary();
+        if (_activeTaskbar != taskbar?.Id && _activeMenu is { IsOpen: true })
+        {
+            _activeMenu.IsOpen = false;
+        }
+
+        if (taskbar is null)
+        {
+            if (_activeTaskbar is not null)
+            {
+                NativeMouseHook.SetEnabled(false);
+                _activeTaskbar = null;
+                DxLog.Warn("Primary taskbar was not found; primary taskbar menu is paused.");
+            }
+
+            return;
+        }
+
         if (!_started)
         {
-            return;
-        }
+            if (!NativeMouseHook.TryStart(_windowHandle, HookMessage, out var error))
+            {
+                if (_lastHookError != error)
+                {
+                    DxLog.Warn($"Primary taskbar mouse hook could not be started: {error}");
+                    _lastHookError = error;
+                }
 
-        var taskbar = ShellTaskbars.FindPrimary();
-        if (taskbar is null)
-        {
-            NativeMouseHook.SetEnabled(false);
-            DxLog.Warn("Primary taskbar was not found; primary taskbar menu is paused.");
-            return;
-        }
+                return;
+            }
 
-        NativeMouseHook.SetTaskbarRect(taskbar.Rect);
-        NativeMouseHook.SetEnabled(true);
-    }
-
-    private bool Start()
-    {
-        if (_source is null)
-        {
-            DxLog.Warn("Primary taskbar menu could not attach to the application window.");
-            return false;
-        }
-
-        var taskbar = ShellTaskbars.FindPrimary();
-        if (taskbar is null)
-        {
-            DxLog.Warn("Primary taskbar was not found; primary taskbar menu is unavailable.");
-            return false;
-        }
-
-        if (!NativeMouseHook.TryStart(_windowHandle, HookMessage, out var error))
-        {
-            DxLog.Warn($"Primary taskbar mouse hook could not be started: {error}");
-            return false;
+            _started = true;
+            _lastHookError = null;
+            DxLog.Info("Primary taskbar menu started (Ctrl+right-click).");
         }
 
         NativeMouseHook.SetTaskbarRect(taskbar.Rect);
         NativeMouseHook.SetEnabled(true);
-        _started = true;
-        _rectTimer.Start();
-        DxLog.Info("Primary taskbar menu started (Ctrl+right-click).");
-        return true;
+        _activeTaskbar = taskbar.Id;
     }
 
     private void Stop()
     {
+        _rectTimer.Stop();
+        _activeTaskbar = null;
+        _lastHookError = null;
         if (!_started)
         {
             return;
         }
 
-        _rectTimer.Stop();
         NativeMouseHook.Stop();
         _started = false;
         DxLog.Info("Primary taskbar menu stopped.");
@@ -155,7 +161,7 @@ public sealed class PrimaryTaskbarMenuService : IDisposable
 
     private void ShowMenu(int x, int y)
     {
-        if (_disposed || !_settings.EnablePrimaryTaskbarMenu)
+        if (_disposed || !_settings.EnablePrimaryTaskbarMenu || _activeTaskbar is not { IsCurrent: true })
         {
             return;
         }

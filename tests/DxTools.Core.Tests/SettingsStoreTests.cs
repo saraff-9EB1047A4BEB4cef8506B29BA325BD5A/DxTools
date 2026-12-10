@@ -79,6 +79,29 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
+    public void ImportForRestart_PreventsStaleSettingsAndProfileSaves()
+    {
+        using var folder = new TempFolder();
+        var source = Path.Combine(folder.Path, "source");
+        var destination = Path.Combine(folder.Path, "destination");
+        var archive = Path.Combine(folder.Path, "backup.zip");
+        var restored = new SettingsStore(Path.Combine(source, "settings.json"));
+        var live = new SettingsStore(Path.Combine(destination, "settings.json"));
+        var profiles = new DisplayProfileStore(Path.Combine(destination, "display.json"));
+        var stale = new AppSettings { Theme = AppTheme.Light };
+        live.Save(stale);
+        restored.Save(new AppSettings { Theme = AppTheme.Dark });
+        SettingsBackupService.Export(archive, source);
+
+        SettingsBackupService.ImportForRestart(archive, destination);
+
+        Assert.Throws<IOException>(() => live.Save(stale));
+        Assert.Throws<IOException>(() => profiles.Save([new DisplayProfile()]));
+        Assert.Equal(AppTheme.Dark, live.Load().Settings.Theme);
+        restored.Save(stale);
+    }
+
+    [Fact]
     public void Normalize_InvalidValues_FallBackToDefaults()
     {
         var settings = new AppSettings

@@ -1,6 +1,7 @@
 using System.Globalization;
 using DxTools.Core;
 using DxTools.Interop;
+using static DxTools.Interop.NativeDisplay;
 
 namespace DxTools.Engine;
 
@@ -11,10 +12,19 @@ public sealed record DisplayApplyResult(bool Success, string? Error, byte[]? Rol
 public sealed class DisplayService
 {
     private readonly bool _safeMode;
+    private readonly Func<byte[]> _captureState;
+    private readonly Action<byte[], DisplayApplyMode> _applyState;
 
-    public DisplayService(bool safeMode)
+    public DisplayService(bool safeMode) : this(safeMode, NativeDisplay.CaptureState,
+        (state, mode) => NativeDisplay.ApplyState(state, mode))
+    {
+    }
+
+    internal DisplayService(bool safeMode, Func<byte[]> captureState, Action<byte[], DisplayApplyMode> applyState)
     {
         _safeMode = safeMode;
+        _captureState = captureState;
+        _applyState = applyState;
     }
 
     public bool IsEnabled => !_safeMode;
@@ -59,7 +69,7 @@ public sealed class DisplayService
 
         try
         {
-            return new DisplayStateResult(true, NativeDisplay.CaptureState(), null);
+            return new DisplayStateResult(true, _captureState(), null);
         }
         catch (Exception ex) when (IsNativeFailure(ex))
         {
@@ -68,7 +78,7 @@ public sealed class DisplayService
         }
     }
 
-    public DisplayApplyResult ApplyState(byte[] state)
+    internal DisplayApplyResult ApplyState(byte[] state, DisplayApplyMode mode)
     {
         if (_safeMode)
         {
@@ -78,29 +88,41 @@ public sealed class DisplayService
         ArgumentNullException.ThrowIfNull(state);
 
         var rollback = CaptureState();
+        if (mode == DisplayApplyMode.Temporary && (!rollback.Success || rollback.State is null))
+        {
+            return new DisplayApplyResult(false, rollback.Error ?? "Cannot capture a display rollback state.", null);
+        }
+
+        var result = SetState(state, mode);
+        if (!result.Success && rollback.State is not null)
+        {
+            var restored = SetState(rollback.State, mode);
+            if (!restored.Success)
+            {
+                result = result with { Error = $"{result.Error} Display rollback failed: {restored.Error}" };
+            }
+        }
+
+        return result with { RollbackState = rollback.State };
+    }
+
+    internal DisplayApplyResult SetState(byte[] state, DisplayApplyMode mode)
+    {
+        if (_safeMode)
+        {
+            return new DisplayApplyResult(false, "Safe mode: display changes are disabled.", null);
+        }
 
         try
         {
-            NativeDisplay.ApplyState(state);
-            return new DisplayApplyResult(true, null, rollback.Success ? rollback.State : null);
+            _applyState(state, mode);
+            return new DisplayApplyResult(true, null, null);
         }
         catch (Exception ex) when (IsNativeFailure(ex))
         {
             DxLog.Warn($"Display state apply failed: {ex.Message}");
 
-            if (rollback.Success && rollback.State is not null)
-            {
-                try
-                {
-                    NativeDisplay.ApplyState(rollback.State);
-                }
-                catch (Exception rollbackException) when (IsNativeFailure(rollbackException))
-                {
-                    DxLog.Exception("Display rollback failed.", rollbackException);
-                }
-            }
-
-            return new DisplayApplyResult(false, ex.Message, rollback.State);
+            return new DisplayApplyResult(false, ex.Message, null);
         }
     }
 

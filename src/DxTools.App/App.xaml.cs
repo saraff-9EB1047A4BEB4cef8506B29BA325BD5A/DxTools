@@ -24,7 +24,7 @@ public partial class App : System.Windows.Application
     private TitleBarOverlayManager? _titleBarOverlay;
     private MainViewModel? _viewModel;
     private bool _isExiting;
-    private bool _suppressSaveOnExit;
+    private bool _backupImported;
 
     protected override void OnStartup(System.Windows.StartupEventArgs e)
     {
@@ -133,7 +133,7 @@ public partial class App : System.Windows.Application
 
         var viewModel = new MainViewModel(settingsStore, _settings, _engine, autostart, DisplayConfirmationWindow.Confirm);
         _viewModel = viewModel;
-        viewModel.BackupImported += () => _suppressSaveOnExit = true;
+        viewModel.BackupImported += () => _backupImported = true;
         viewModel.ThemeChanged += theme =>
         {
             ThemeManager.Apply(theme);
@@ -181,7 +181,7 @@ public partial class App : System.Windows.Application
             viewModel.HotkeyResetRequested += OnHotkeyResetRequested;
             viewModel.PinnedAppsChanged += () => _taskbarManager?.Rebuild();
 
-            _titleBarOverlay = new TitleBarOverlayManager(_engine.Windows, _settings);
+            _titleBarOverlay = new TitleBarOverlayManager(_engine.Windows, _settings, settingsStore);
             viewModel.TitleBarSettingsChanged += () => _titleBarOverlay?.Refresh();
 
             _displayWatcher = new DisplayChangeWatcher(
@@ -615,7 +615,7 @@ public partial class App : System.Windows.Application
 
     private void SaveSettings()
     {
-        if (_settingsStore is null || _settings is null)
+        if (_backupImported || _settingsStore is null || _settings is null)
         {
             return;
         }
@@ -634,10 +634,7 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(System.Windows.ExitEventArgs e)
     {
-        if (!_suppressSaveOnExit)
-        {
-            SaveSettings();
-        }
+        SaveSettings();
         _tray?.Dispose();
         _hotkeys?.Dispose();
         _displayWatcher?.Dispose();

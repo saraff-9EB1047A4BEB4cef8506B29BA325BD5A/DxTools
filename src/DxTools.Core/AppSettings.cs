@@ -44,6 +44,8 @@ public sealed class AppSettings
 
     public bool EnableTitleBarButtons { get; set; }
 
+    public Dictionary<string, CaptionPlacement> CaptionPlacements { get; set; } = [];
+
     public int SplitRows { get; set; } = 2;
 
     public int SplitColumns { get; set; } = 2;
@@ -75,6 +77,15 @@ public sealed class AppSettings
 
         Wallpaper ??= new WallpaperSettings();
         Wallpaper.Normalize();
+
+        CaptionPlacements ??= [];
+        foreach (var key in CaptionPlacements.Keys.ToArray())
+        {
+            if (CaptionPlacements[key] is not { IsValid: true })
+            {
+                CaptionPlacements.Remove(key);
+            }
+        }
 
         Hotkeys ??= new List<HotkeySetting>();
         Hotkeys.RemoveAll(hotkey => !Enum.IsDefined(hotkey.Action));

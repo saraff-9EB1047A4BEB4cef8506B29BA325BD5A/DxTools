@@ -88,6 +88,7 @@ DXTOOLS_NATIVE_EXPORT int32_t __cdecl DxTools_MouseHook_SetTaskbarRect(
     int32_t bottom);
 DXTOOLS_NATIVE_EXPORT int32_t __cdecl DxTools_MouseHook_SetEnabled(int32_t enabled);
 
+// flags: 0 = save when possible, 1 = temporary, 2 = require saving.
 DXTOOLS_NATIVE_EXPORT int32_t __cdecl DxTools_Display_ApplyState(
     const uint8_t* data,
     uint32_t size,

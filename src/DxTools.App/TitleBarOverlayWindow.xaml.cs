@@ -1,15 +1,18 @@
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Input;
 using System.Windows.Media;
 using DxTools.Engine;
 using DxTools.Interop;
+using Color = System.Windows.Media.Color;
+using SystemColors = System.Windows.SystemColors;
 
 namespace DxTools.App;
 
 public partial class TitleBarOverlayWindow : System.Windows.Window
 {
     private readonly WindowManager _windowManager;
-    private bool? _darkMode;
+    private CaptionPalette? _palette;
     private bool _pointerInside;
 
     public TitleBarOverlayWindow(WindowManager windowManager)
@@ -19,16 +22,61 @@ public partial class TitleBarOverlayWindow : System.Windows.Window
     }
 
     public IntPtr TargetHandle { get; set; }
+    internal event Action? PlacementRequested;
 
-    public void SetDarkMode(bool dark)
+    protected override void OnPreviewMouseDown(MouseButtonEventArgs e)
     {
-        if (_darkMode == dark)
+        base.OnPreviewMouseDown(e);
+        if (e.ChangedButton == MouseButton.Right && TargetHandle != IntPtr.Zero)
+        {
+            e.Handled = true;
+            PlacementRequested?.Invoke();
+        }
+    }
+
+    public void SetTargetTopmost(bool topmost) => TopmostButton.Tag = topmost ? "Pinned" : null;
+
+    public void SetPalette(bool dark, bool floating)
+    {
+        var glyph = dark ? Colors.White : Colors.Black;
+        var palette = SystemParameters.HighContrast
+            ? new CaptionPalette(SystemColors.WindowColor, SystemColors.WindowTextColor,
+                SystemColors.HighlightColor, SystemColors.HighlightTextColor, SystemColors.HighlightColor,
+                SystemColors.WindowTextColor, SystemColors.WindowColor, SystemColors.WindowTextColor, SystemColors.WindowColor)
+            : floating
+            ? new CaptionPalette(Shade(36, 245), glyph, Shade(79, 181), glyph, Shade(94, 165),
+                Shade(57, 222), glyph, Shade(109, 145), glyph)
+            : new CaptionPalette(Color.FromArgb(1, glyph.R, glyph.G, glyph.B), glyph,
+                OverlayColor(52), glyph, OverlayColor(66), OverlayColor(26), glyph, OverlayColor(87), glyph);
+        if (_palette == palette)
         {
             return;
         }
 
-        _darkMode = dark;
-        Resources["TitleBarGlyphBrush"] = dark ? System.Windows.Media.Brushes.White : System.Windows.Media.Brushes.Black;
+        _palette = palette;
+        SetBrush("TitleBarIdleBrush", palette.Idle);
+        SetBrush("TitleBarGlyphBrush", palette.Glyph);
+        SetBrush("TitleBarActiveBrush", palette.Active);
+        SetBrush("TitleBarActiveGlyphBrush", palette.ActiveGlyph);
+        SetBrush("TitleBarActiveHoverBrush", palette.ActiveHover);
+        SetBrush("TitleBarHoverBrush", palette.Hover);
+        SetBrush("TitleBarHoverGlyphBrush", palette.HoverGlyph);
+        SetBrush("TitleBarPressedBrush", palette.Pressed);
+        SetBrush("TitleBarPressedGlyphBrush", palette.PressedGlyph);
+
+        Color OverlayColor(byte alpha) => Color.FromArgb(alpha, glyph.R, glyph.G, glyph.B);
+        Color Shade(byte darkValue, byte lightValue)
+        {
+            var value = dark ? darkValue : lightValue;
+            return Color.FromRgb(value, value, value);
+        }
+    }
+
+    private void SetBrush(string key, Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        Resources[key] = brush;
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -103,7 +151,7 @@ public partial class TitleBarOverlayWindow : System.Windows.Window
 
     private void Move_Click(object sender, RoutedEventArgs e)
     {
-        if (TargetHandle != IntPtr.Zero)
+        if (TargetHandle != IntPtr.Zero && TargetHandle == Win32Window.GetForegroundWindow())
         {
             _ = _windowManager.MoveWindow(TargetHandle, 1);
         }
@@ -111,9 +159,15 @@ public partial class TitleBarOverlayWindow : System.Windows.Window
 
     private void Topmost_Click(object sender, RoutedEventArgs e)
     {
-        if (TargetHandle != IntPtr.Zero)
+        var target = TargetHandle;
+        if (target != IntPtr.Zero && target == Win32Window.GetForegroundWindow())
         {
-            _ = _windowManager.ToggleTopmost(TargetHandle);
+            _ = _windowManager.ToggleTopmost(target);
+            SetTargetTopmost((Win32Window.GetWindowLongPtr(target, Win32Window.GwlExStyle).ToInt64()
+                & Win32Window.WsExTopmost) != 0);
         }
     }
+
+    private readonly record struct CaptionPalette(Color Idle, Color Glyph,
+        Color Active, Color ActiveGlyph, Color ActiveHover, Color Hover, Color HoverGlyph, Color Pressed, Color PressedGlyph);
 }

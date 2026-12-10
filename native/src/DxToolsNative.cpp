@@ -1228,7 +1228,9 @@ DXTOOLS_NATIVE_EXPORT int32_t __cdecl DxTools_Display_ApplyState(
         return ERROR_INVALID_PARAMETER;
     }
 
-    if (flags != 0)
+    constexpr uint32_t temporary = 1;
+    constexpr uint32_t requireSave = 2;
+    if (flags > requireSave)
     {
         return ERROR_INVALID_PARAMETER;
     }
@@ -1278,6 +1280,12 @@ DXTOOLS_NATIVE_EXPORT int32_t __cdecl DxTools_Display_ApplyState(
         LONG lastError = ERROR_INVALID_PARAMETER;
         for (const UINT32 combinationFlags : combinations)
         {
+            const bool saves = (combinationFlags & SDC_SAVE_TO_DATABASE) != 0;
+            if ((flags == temporary && saves) || (flags == requireSave && !saves))
+            {
+                continue;
+            }
+
             const LONG result = SetDisplayConfig(
                 header.pathCount,
                 paths.data(),

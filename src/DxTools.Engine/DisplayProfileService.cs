@@ -1,4 +1,5 @@
 using DxTools.Core;
+using static DxTools.Interop.NativeDisplay;
 
 namespace DxTools.Engine;
 
@@ -10,8 +11,9 @@ public sealed class DisplayProfileService
     private readonly DisplayService _display;
     private readonly DisplayProfileStore _store;
     private readonly List<DisplayProfile> _profiles;
-    private bool _applying;
-    private DateTimeOffset _suppressAutoApplyUntil;
+    private volatile bool _applying;
+    private volatile byte[]? _previewRollback;
+    private long _suppressAutoApplyUntil;
 
     public DisplayProfileService(DisplayService display, DisplayProfileStore? store = null)
     {
@@ -22,7 +24,8 @@ public sealed class DisplayProfileService
 
     public IReadOnlyList<DisplayProfile> Profiles => _profiles;
 
-    public bool IsSuppressed => _applying || DateTimeOffset.Now < _suppressAutoApplyUntil;
+    public bool IsSuppressed => _applying || _previewRollback is not null
+        || Environment.TickCount64 < Volatile.Read(ref _suppressAutoApplyUntil);
 
     public DisplayProfileOperationResult CaptureCurrent(string? name, bool autoApply)
     {
@@ -128,7 +131,11 @@ public sealed class DisplayProfileService
         }
     }
 
-    public DisplayApplyResult Apply(DisplayProfile profile)
+    public DisplayApplyResult Apply(DisplayProfile profile) => Apply(profile, preview: false);
+
+    public DisplayApplyResult BeginPreview(DisplayProfile profile) => Apply(profile, preview: true);
+
+    private DisplayApplyResult Apply(DisplayProfile profile, bool preview)
     {
         ArgumentNullException.ThrowIfNull(profile);
 
@@ -149,7 +156,7 @@ public sealed class DisplayProfileService
 
         lock (_gate)
         {
-            if (_applying)
+            if (_applying || _previewRollback is not null)
             {
                 return new DisplayApplyResult(false, "Another display change is in progress.", null);
             }
@@ -157,52 +164,73 @@ public sealed class DisplayProfileService
             _applying = true;
             try
             {
-                var result = _display.ApplyState(state);
-                if (!result.Success)
+                var result = _display.ApplyState(state, preview ? DisplayApplyMode.Temporary : DisplayApplyMode.SaveWhenPossible);
+                if (preview && result.Success)
                 {
-                    _suppressAutoApplyUntil = DateTimeOffset.Now.AddSeconds(4);
+                    _previewRollback = result.RollbackState;
                 }
 
-                return result;
+                return result with { RollbackState = null };
             }
             finally
             {
+                Volatile.Write(ref _suppressAutoApplyUntil, Environment.TickCount64 + 4000);
                 _applying = false;
-                _suppressAutoApplyUntil = DateTimeOffset.Now.AddSeconds(4);
             }
         }
     }
 
-    public DisplayApplyResult Rollback(byte[] state)
+    public DisplayApplyResult CompletePreview(bool keep)
     {
-        ArgumentNullException.ThrowIfNull(state);
-
         lock (_gate)
         {
-            _applying = true;
+            if (_previewRollback is not { } rollback)
+            {
+                return new DisplayApplyResult(false, "No display preview is active.", null);
+            }
+
             try
             {
-                return _display.ApplyState(state);
+                if (!keep)
+                {
+                    return _display.SetState(rollback, DisplayApplyMode.Temporary);
+                }
+
+                // Save the configuration Windows actually applied, including driver adjustments.
+                var active = _display.CaptureState();
+                var saved = active.State is { } state
+                    ? _display.SetState(state, DisplayApplyMode.RequireSave)
+                    : new DisplayApplyResult(false, active.Error, null);
+                if (saved.Success)
+                {
+                    return saved;
+                }
+
+                var restored = _display.SetState(rollback, DisplayApplyMode.Temporary);
+                return restored.Success ? saved : saved with { Error = $"{saved.Error} Display rollback failed: {restored.Error}" };
             }
             finally
             {
-                _applying = false;
-                _suppressAutoApplyUntil = DateTimeOffset.Now.AddSeconds(4);
+                Volatile.Write(ref _suppressAutoApplyUntil, Environment.TickCount64 + 4000);
+                _previewRollback = null;
             }
         }
     }
 
     public DisplayApplyResult? TryAutoApply(string topologyHash)
     {
-        if (IsSuppressed)
+        lock (_gate)
         {
-            return null;
+            if (IsSuppressed)
+            {
+                return null;
+            }
+
+            var profile = _profiles.FirstOrDefault(
+                item => item.AutoApply && string.Equals(item.TopologyHash, topologyHash, StringComparison.OrdinalIgnoreCase));
+
+            return profile is null ? null : Apply(profile);
         }
-
-        var profile = _profiles.FirstOrDefault(
-            item => item.AutoApply && string.Equals(item.TopologyHash, topologyHash, StringComparison.OrdinalIgnoreCase));
-
-        return profile is null ? null : Apply(profile);
     }
 
     private (bool Success, string? Error) TrySave()

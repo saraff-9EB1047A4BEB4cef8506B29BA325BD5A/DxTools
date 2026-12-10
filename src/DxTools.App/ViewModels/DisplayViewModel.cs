@@ -220,7 +220,7 @@ public sealed class DisplayViewModel : ObservableObject
 
         try
         {
-            var result = await Task.Run(() => _profiles.Apply(profile)).ConfigureAwait(true);
+            var result = await Task.Run(() => _profiles.BeginPreview(profile)).ConfigureAwait(true);
 
             if (!result.Success)
             {
@@ -228,18 +228,20 @@ public sealed class DisplayViewModel : ObservableObject
                 return;
             }
 
-            var keep = _confirmDisplayChange(profile.Name);
-            if (!keep && result.RollbackState is not null)
+            var keep = false;
+            DisplayApplyResult completion;
+            try
             {
-                var rollback = await Task.Run(() => _profiles.Rollback(result.RollbackState)).ConfigureAwait(true);
-                StatusMessage = rollback.Success
-                    ? Strings.DisplayReverted
-                    : $"{Strings.DisplayApplyFailed} {rollback.Error}";
+                keep = _confirmDisplayChange(profile.Name);
             }
-            else
+            finally
             {
-                StatusMessage = Strings.DisplayApplied;
+                completion = await Task.Run(() => _profiles.CompletePreview(keep)).ConfigureAwait(true);
             }
+
+            StatusMessage = completion.Success
+                ? (keep ? Strings.DisplayApplied : Strings.DisplayReverted)
+                : $"{Strings.DisplayApplyFailed} {completion.Error}";
         }
         finally
         {

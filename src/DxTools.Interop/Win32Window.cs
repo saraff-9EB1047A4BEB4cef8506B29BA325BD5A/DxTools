@@ -25,6 +25,7 @@ public static partial class Win32Window
     public const int GwlStyle = -16;
     public const long WsCaption = 0x00C00000;
     public const long WsExTopmost = 0x00000008;
+    public const long WsExLayoutRtl = 0x00400000;
     public const uint SwpNoSize = 0x0001;
     public const uint SwpNoMove = 0x0002;
     public const uint SwpNoZOrder = 0x0004;
@@ -53,6 +54,10 @@ public static partial class Win32Window
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool GetWindowRect(IntPtr hwnd, out WindowRect rect);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool ClientToScreen(IntPtr hwnd, ref NativePoint point);
 
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

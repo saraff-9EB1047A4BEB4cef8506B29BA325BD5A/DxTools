@@ -70,53 +70,7 @@ public sealed class SettingsStore
         lock (_gate)
         {
             settings.Normalize();
-
-            var directory = Path.GetDirectoryName(_filePath);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            var json = JsonSerializer.Serialize(settings, JsonOptions);
-            var tempPath = _filePath + ".tmp";
-
-            try
-            {
-                using (var stream = new FileStream(
-                    tempPath,
-                    FileMode.Create,
-                    FileAccess.Write,
-                    FileShare.None,
-                    bufferSize: 4096,
-                    FileOptions.WriteThrough))
-                using (var writer = new StreamWriter(stream, Utf8NoBom))
-                {
-                    writer.Write(json);
-                    writer.Flush();
-                    stream.Flush(flushToDisk: true);
-                }
-
-                if (File.Exists(_filePath))
-                {
-                    try
-                    {
-                        File.Replace(tempPath, _filePath, destinationBackupFileName: null, ignoreMetadataErrors: true);
-                    }
-                    catch (PlatformNotSupportedException)
-                    {
-                        File.Move(tempPath, _filePath, overwrite: true);
-                    }
-                }
-                else
-                {
-                    File.Move(tempPath, _filePath);
-                }
-            }
-            catch
-            {
-                TryDelete(tempPath);
-                throw;
-            }
+            AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(settings, JsonOptions));
         }
     }
 
@@ -144,17 +98,4 @@ public sealed class SettingsStore
         }
     }
 
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
 }
