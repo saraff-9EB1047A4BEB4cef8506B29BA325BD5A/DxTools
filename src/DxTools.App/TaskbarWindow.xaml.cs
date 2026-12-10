@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -54,7 +55,7 @@ public partial class TaskbarWindow : System.Windows.Window
 
         if (_handle == IntPtr.Zero)
         {
-            return;
+            throw new InvalidOperationException("The replacement taskbar does not have a window handle.");
         }
 
         ApplyPlacement(useAppBar);
@@ -90,17 +91,33 @@ public partial class TaskbarWindow : System.Windows.Window
             };
         }
 
-        var actual = useAppBar ? Win32Taskbar.RegisterAppBar(_handle, desired) : desired;
-        _ = Win32Window.SetWindowPos(
+        var actual = desired;
+        if (useAppBar && !_appBarRegistered)
+        {
+            if (!Win32Taskbar.TryRegisterAppBar(_handle, desired, out actual))
+            {
+                throw new InvalidOperationException("Could not register the replacement app bar.");
+            }
+
+            _appBarRegistered = true;
+        }
+
+        if (actual.Width <= 0 || actual.Height <= 0)
+        {
+            throw new InvalidOperationException("The replacement taskbar bounds are empty.");
+        }
+
+        if (!Win32Window.SetWindowPos(
             _handle,
             Win32Window.HwndTopmost,
             actual.Left,
             actual.Top,
             actual.Width,
             actual.Height,
-            Win32Window.SwpNoActivate | Win32Window.SwpShowWindow);
-
-        _appBarRegistered = useAppBar;
+            Win32Window.SwpNoActivate | Win32Window.SwpShowWindow))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -118,7 +135,9 @@ public partial class TaskbarWindow : System.Windows.Window
     protected override void OnClosed(EventArgs e)
     {
         _autoHideTimer.Stop();
+        RemoveAppBar();
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _viewModel.Dispose();
 
         if (_dxMenu is { IsOpen: true })
         {
@@ -128,13 +147,6 @@ public partial class TaskbarWindow : System.Windows.Window
         ClosePreview();
         _previewWindow.Dispose();
 
-        if (_appBarRegistered && _handle != IntPtr.Zero)
-        {
-            Win32Taskbar.RemoveAppBar(_handle);
-            _appBarRegistered = false;
-        }
-
-        _viewModel.Dispose();
         base.OnClosed(e);
     }
 
@@ -338,11 +350,7 @@ public partial class TaskbarWindow : System.Windows.Window
 
         ClosePreview();
 
-        if (_useAppBar && _appBarRegistered)
-        {
-            Win32Taskbar.RemoveAppBar(_handle);
-            _appBarRegistered = false;
-        }
+        RemoveAppBar();
 
         _ = Win32Window.ShowWindow(_handle, Win32Taskbar.SwHide);
         _isAutoHidden = true;
@@ -355,10 +363,29 @@ public partial class TaskbarWindow : System.Windows.Window
             return;
         }
 
-        ApplyPlacement(_useAppBar);
+        try
+        {
+            ApplyPlacement(_useAppBar);
+        }
+        catch (Exception ex)
+        {
+            RemoveAppBar();
+            DxLog.Exception("Failed to place the auto-hidden taskbar.", ex);
+            return;
+        }
+
         _ = Win32Window.ShowWindow(_handle, Win32Taskbar.SwShowNoActivate);
         Visibility = Visibility.Visible;
         _isAutoHidden = false;
+    }
+
+    private void RemoveAppBar()
+    {
+        if (_appBarRegistered)
+        {
+            Win32Taskbar.RemoveAppBar(_handle);
+            _appBarRegistered = false;
+        }
     }
 
     private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)

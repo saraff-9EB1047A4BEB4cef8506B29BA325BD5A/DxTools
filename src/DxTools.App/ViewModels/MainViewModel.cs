@@ -594,7 +594,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         try
         {
-            SettingsBackupService.Import(dialog.FileName);
+            SettingsBackupService.ImportForRestart(dialog.FileName);
             BackupStatusMessage = Strings.BackupImported;
             BackupImported?.Invoke();
         }

@@ -203,7 +203,7 @@
   <data name="TriggerEnabled" xml:space="preserve"><value>Enabled</value></data>
   <data name="NoTriggers" xml:space="preserve"><value>No triggers yet.</value></data>
   <data name="TitleBarButtons" xml:space="preserve"><value>Titlebar buttons</value></data>
-  <data name="TitleBarButtonsHint" xml:space="preserve"><value>Show move-to-next-monitor and always-on-top buttons on the active window.</value></data>
+  <data name="TitleBarButtonsHint" xml:space="preserve"><value>Right-drag the buttons to move them. Shift: snap inside; Ctrl: snap outside. Ctrl+Shift+right-click: reset to automatic placement.</value></data>
   <data name="TitleBarMoveNext" xml:space="preserve"><value>Move to next monitor</value></data>
   <data name="TitleBarTopmost" xml:space="preserve"><value>Toggle always-on-top</value></data>
   <data name="HotkeyCapturePrefixTitle" xml:space="preserve"><value>Set hotkey prefix</value></data>

@@ -14,6 +14,7 @@
   <ItemGroup>
     <ProjectReference Include="..\DxTools.Core\DxTools.Core.csproj" />
     <ProjectReference Include="..\DxTools.Interop\DxTools.Interop.csproj" />
+    <InternalsVisibleTo Include="DxTools.Core.Tests" />
   </ItemGroup>
 
 </Project>

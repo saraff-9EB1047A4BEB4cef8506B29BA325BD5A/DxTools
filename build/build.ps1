@@ -23,6 +23,11 @@ $publishDir = Join-Path $artifacts "publish"
 $nativeDir = Join-Path $artifacts "native"
 $wixProject = Join-Path $repoRoot "installer\DxTools.Installer\DxTools.Installer.wixproj"
 $fragment = Join-Path $repoRoot "installer\DxTools.Installer\GeneratedComponents.wxs"
+$publishVersion = @(
+    "-p:Version=$ProductVersion",
+    "-p:FileVersion=$ProductVersion.0",
+    "-p:InformationalVersion=$ProductVersion"
+)
 
 New-Item -ItemType Directory -Force -Path $artifacts | Out-Null
 
@@ -66,7 +71,7 @@ if (Test-Path -LiteralPath $publishDir) {
     -r $Runtime `
     --self-contained true `
     -o $publishDir `
-    -p:PublishReadyToRun=false
+    -p:PublishReadyToRun=false @publishVersion
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE."
 }
@@ -96,7 +101,7 @@ if (Test-Path -LiteralPath $screensaverDir) {
     -r $Runtime `
     --self-contained true `
     -p:PublishSingleFile=true `
-    -o $screensaverDir
+    -o $screensaverDir @publishVersion
 if ($LASTEXITCODE -ne 0) {
     throw "Screensaver publish failed with exit code $LASTEXITCODE."
 }
@@ -116,7 +121,7 @@ if (Test-Path -LiteralPath $helperDir) {
     -r $Runtime `
     --self-contained true `
     -p:PublishSingleFile=true `
-    -o $helperDir
+    -o $helperDir @publishVersion
 if ($LASTEXITCODE -ne 0) {
     throw "UIAccess helper publish failed with exit code $LASTEXITCODE."
 }

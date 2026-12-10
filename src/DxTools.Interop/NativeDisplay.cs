@@ -131,7 +131,14 @@ public static partial class NativeDisplay
         }
     }
 
-    public static void ApplyState(ReadOnlySpan<byte> state)
+    public enum DisplayApplyMode : uint
+    {
+        SaveWhenPossible,
+        Temporary,
+        RequireSave,
+    }
+
+    public static void ApplyState(ReadOnlySpan<byte> state, DisplayApplyMode mode = DisplayApplyMode.SaveWhenPossible)
     {
         if (state.IsEmpty)
         {
@@ -146,7 +153,7 @@ public static partial class NativeDisplay
                 state.CopyTo(new Span<byte>((void*)buffer, state.Length));
             }
 
-            var result = DisplayApplyState(buffer, checked((uint)state.Length), 0);
+            var result = DisplayApplyState(buffer, checked((uint)state.Length), (uint)mode);
             if (result != 0)
             {
                 throw new NativeDisplayException("ApplyState", result);

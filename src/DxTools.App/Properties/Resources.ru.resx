@@ -203,7 +203,7 @@
   <data name="NoTriggers" xml:space="preserve"><value>Триггеров пока нет.</value></data>
   <data name="TriggerEnabled" xml:space="preserve"><value>Включён</value></data>
   <data name="TitleBarButtons" xml:space="preserve"><value>Кнопки в заголовке окон</value></data>
-  <data name="TitleBarButtonsHint" xml:space="preserve"><value>Показывать кнопки «на следующий монитор» и «поверх всех окон» на активном окне.</value></data>
+  <data name="TitleBarButtonsHint" xml:space="preserve"><value>Перетащите кнопки правой кнопкой мыши. Shift: внутренний край; Ctrl: внешний. Ctrl+Shift+ПКМ: вернуть автоматическое положение.</value></data>
   <data name="TitleBarMoveNext" xml:space="preserve"><value>На следующий монитор</value></data>
   <data name="TitleBarTopmost" xml:space="preserve"><value>Поверх всех окон</value></data>
   <data name="HotkeyCapturePrefixTitle" xml:space="preserve"><value>Префикс горячей клавиши</value></data>

@@ -39,6 +39,7 @@ public static class Win32Taskbar
     public const uint AbmQueryPos = 2;
     public const uint AbmSetPos = 3;
     public const uint AbeBottom = 3;
+    private const uint AppBarCallbackMessage = 0x8000 + 79;
 
     public const int GwlExStyle = -20;
     public const long WsExToolWindow = 0x00000080;
@@ -156,26 +157,36 @@ public static class Win32Taskbar
         }
     }
 
-    public static WindowRect RegisterAppBar(IntPtr hwnd, WindowRect desired)
+    public static bool TryRegisterAppBar(IntPtr hwnd, WindowRect desired, out WindowRect actual)
     {
         var data = new AppBarData
         {
             cbSize = Marshal.SizeOf<AppBarData>(),
             hWnd = hwnd,
+            uCallbackMessage = AppBarCallbackMessage,
             uEdge = AbeBottom,
             rc = desired,
         };
 
-        _ = SHAppBarMessage(AbmNew, ref data);
+        actual = desired;
+        if (SHAppBarMessage(AbmNew, ref data) == UIntPtr.Zero)
+        {
+            return false;
+        }
 
         data.rc = desired;
         _ = SHAppBarMessage(AbmQueryPos, ref data);
 
         var height = desired.Bottom - desired.Top;
         data.rc.Top = data.rc.Bottom - height;
-        _ = SHAppBarMessage(AbmSetPos, ref data);
+        if (SHAppBarMessage(AbmSetPos, ref data) == UIntPtr.Zero)
+        {
+            RemoveAppBar(hwnd);
+            return false;
+        }
 
-        return data.rc;
+        actual = data.rc;
+        return true;
     }
 
     public static void RemoveAppBar(IntPtr hwnd)
@@ -190,7 +201,21 @@ public static class Win32Taskbar
     }
 }
 
-public sealed record ShellTaskbarInfo(IntPtr Handle, WindowRect Rect);
+public readonly record struct ShellTaskbarId(IntPtr Handle, uint ThreadId, uint ProcessId)
+{
+    public static ShellTaskbarId FromHandle(IntPtr handle)
+    {
+        var threadId = Win32Window.GetWindowThreadProcessId(handle, out var processId);
+        return new ShellTaskbarId(handle, threadId, processId);
+    }
+
+    public bool IsCurrent => ThreadId != 0 && this == FromHandle(Handle);
+}
+
+public sealed record ShellTaskbarInfo(ShellTaskbarId Id, WindowRect Rect)
+{
+    public IntPtr Handle => Id.Handle;
+}
 
 public static class ShellTaskbars
 {
@@ -203,17 +228,17 @@ public static class ShellTaskbars
         }
 
         return rect.Width > 0 && rect.Height > 0
-            ? new ShellTaskbarInfo(handle, rect)
+            ? new ShellTaskbarInfo(ShellTaskbarId.FromHandle(handle), rect)
             : null;
     }
 
     public static IReadOnlyList<ShellTaskbarInfo> FindSecondary()
     {
         var result = new List<ShellTaskbarInfo>();
+        var name = new StringBuilder(128);
 
         _ = Win32Taskbar.EnumWindows((hwnd, _) =>
         {
-            var name = new StringBuilder(128);
             if (Win32Taskbar.GetClassNameW(hwnd, name, name.Capacity) <= 0
                 || !string.Equals(name.ToString(), "Shell_SecondaryTrayWnd", StringComparison.Ordinal))
             {
@@ -222,7 +247,7 @@ public static class ShellTaskbars
 
             if (Win32Window.GetWindowRect(hwnd, out var rect) && rect.Width > 0 && rect.Height > 0)
             {
-                result.Add(new ShellTaskbarInfo(hwnd, rect));
+                result.Add(new ShellTaskbarInfo(ShellTaskbarId.FromHandle(hwnd), rect));
             }
 
             return true;
@@ -231,11 +256,14 @@ public static class ShellTaskbars
         return result;
     }
 
-    public static void SetVisible(IntPtr hwnd, bool visible)
+    public static bool TrySetVisible(ShellTaskbarId id, bool visible)
     {
-        if (Win32Window.IsWindow(hwnd))
+        if (!id.IsCurrent)
         {
-            _ = Win32Window.ShowWindow(hwnd, visible ? 5 : 0);
+            return false;
         }
+
+        _ = Win32Window.ShowWindow(id.Handle, visible ? Win32Taskbar.SwShowNoActivate : Win32Taskbar.SwHide);
+        return id.IsCurrent && Win32Taskbar.IsWindowVisible(id.Handle) == visible;
     }
 }
