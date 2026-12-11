@@ -150,8 +150,16 @@ public sealed class TitleBarOverlayManager : IDisposable
         var style = Win32Window.GetWindowLongPtr(target, Win32Window.GwlStyle).ToInt64();
         var exStyle = Win32Window.GetWindowLongPtr(target, Win32Window.GwlExStyle).ToInt64();
         if (threadId == 0 || processId == Environment.ProcessId
-            || Win32Taskbar.IsIconic(target)
-            || ReadSnapshot(target, threadId, processId, style, exStyle) is not { } snapshot)
+            || Win32Taskbar.IsIconic(target))
+        {
+            Hide();
+            SetSnapshot(null);
+            return;
+        }
+
+        var screen = System.Windows.Forms.Screen.FromHandle(target);
+        var monitorBounds = ToWindowRect(screen.Bounds);
+        if (ReadSnapshot(target, threadId, processId, style, exStyle, monitorBounds) is not { } snapshot)
         {
             Hide();
             SetSnapshot(null);
@@ -159,9 +167,8 @@ public sealed class TitleBarOverlayManager : IDisposable
         }
 
         SetSnapshot(snapshot);
-        var key = GetWindowKey(target, processId);
-        var area = System.Windows.Forms.Screen.FromHandle(target).WorkingArea;
-        var workArea = new WindowRect { Left = area.Left, Top = area.Top, Right = area.Right, Bottom = area.Bottom };
+        var key = GetPlacementKey(snapshot);
+        var workArea = snapshot.WindowMode == CaptionWindowMode.Fullscreen ? monitorBounds : ToWindowRect(screen.WorkingArea);
         var custom = ReadDrag(snapshot, workArea, key);
         if (custom is null && key is not null)
         {
@@ -238,7 +245,7 @@ public sealed class TitleBarOverlayManager : IDisposable
         var target = _window.TargetHandle;
         if (!_visible || target == IntPtr.Zero || target != Win32Window.GetForegroundWindow()
             || _snapshot is not { } snapshot || snapshot.Handle != target
-            || GetWindowKey(target, snapshot.ProcessId) is not { } key)
+            || GetPlacementKey(snapshot) is not { } key)
         {
             return;
         }
@@ -266,6 +273,7 @@ public sealed class TitleBarOverlayManager : IDisposable
             return null;
         }
 
+        // The placement key includes the window mode; changing modes cancels an in-progress drag.
         if (drag.Target != snapshot.Handle || drag.Key != key || !Win32Taskbar.GetCursorPos(out var cursor)
             || !TitleBarGeometry.TryPlaceFloating(snapshot.Frame, workArea, (int)snapshot.Dpi, out var panel))
         {
@@ -346,8 +354,9 @@ public sealed class TitleBarOverlayManager : IDisposable
         }
     }
 
-    private string? GetWindowKey(IntPtr target, uint processId)
+    private string? GetPlacementKey(CaptionSnapshot snapshot)
     {
+        var (target, processId) = (snapshot.Handle, snapshot.ProcessId);
         if (_identity.Handle != target || _identity.ProcessId != processId)
         {
             var className = new StringBuilder(256);
@@ -357,7 +366,7 @@ public sealed class TitleBarOverlayManager : IDisposable
                 ? CaptionPlacement.WindowKey(path, className.ToString()) : null);
         }
 
-        return _identity.Key;
+        return _identity.Key is { } key ? CaptionPlacement.KeyForMode(key, snapshot.WindowMode) : null;
     }
 
     private const int VkLeftButton = 0x01, VkRightButton = 0x02, VkShift = 0x10, VkControl = 0x11;
@@ -410,7 +419,11 @@ public sealed class TitleBarOverlayManager : IDisposable
         return false;
     }
 
-    private static CaptionSnapshot? ReadSnapshot(IntPtr hwnd, uint threadId, uint processId, long style, long exStyle)
+    private static WindowRect ToWindowRect(System.Drawing.Rectangle rect) =>
+        new() { Left = rect.Left, Top = rect.Top, Right = rect.Right, Bottom = rect.Bottom };
+
+    private static CaptionSnapshot? ReadSnapshot(
+        IntPtr hwnd, uint threadId, uint processId, long style, long exStyle, WindowRect monitorBounds)
     {
         var clientOrigin = new NativePoint();
         if (!Win32Window.GetWindowRect(hwnd, out var window))
@@ -424,11 +437,13 @@ public sealed class TitleBarOverlayManager : IDisposable
             frame = window;
         }
 
-        var canMeasureCaption = (style & Win32Window.WsCaption) == Win32Window.WsCaption
+        var hasCaption = (style & Win32Window.WsCaption) == Win32Window.WsCaption;
+        var windowMode = CaptionPlacementGeometry.GetWindowMode(frame, monitorBounds, hasCaption, Win32Window.IsZoomed(hwnd));
+        var canMeasureCaption = hasCaption
             && (exStyle & Win32Window.WsExLayoutRtl) == 0
             && Win32Window.ClientToScreen(hwnd, ref clientOrigin);
         return new CaptionSnapshot(hwnd, threadId, processId, style, canMeasureCaption,
-            Win32Window.GetDpiForWindow(hwnd), window, frame, clientOrigin.Y);
+            Win32Window.GetDpiForWindow(hwnd), window, frame, clientOrigin.Y, windowMode);
     }
 
     private void SetSnapshot(CaptionSnapshot? snapshot)
@@ -567,5 +582,5 @@ public sealed class TitleBarOverlayManager : IDisposable
 
     private readonly record struct CaptionSnapshot(
         IntPtr Handle, uint ThreadId, uint ProcessId, long Style, bool CanMeasureCaption, uint Dpi,
-        WindowRect Window, WindowRect Frame, int ClientTop);
+        WindowRect Window, WindowRect Frame, int ClientTop, CaptionWindowMode WindowMode);
 }

@@ -37,6 +37,22 @@ public sealed class CaptionPlacementTests
         Assert.Equal(Rect(454, 64, 546, 94), CaptionPlacementGeometry.Resolve(choice, Rect(100, 100, 900, 600), area, 96));
     }
 
+    [Theory]
+    [InlineData(true, false, 0, CaptionWindowMode.Normal)]
+    [InlineData(true, true, 0, CaptionWindowMode.Maximized)]
+    [InlineData(false, true, 40, CaptionWindowMode.Maximized)]
+    [InlineData(false, false, 40, CaptionWindowMode.Normal)]
+    [InlineData(false, false, 0, CaptionWindowMode.Fullscreen)]
+    [InlineData(false, true, 1, CaptionWindowMode.Fullscreen)]
+    public void GetWindowMode_DistinguishesMaximizedAndFullscreenOnSecondaryMonitor(
+        bool hasCaption, bool isMaximized, int bottomGap, CaptionWindowMode expected)
+    {
+        var monitor = Rect(-1920, -180, 0, 900);
+        var frame = Rect(-1920, -180, 0, 900 - bottomGap);
+
+        Assert.Equal(expected, CaptionPlacementGeometry.GetWindowMode(frame, monitor, hasCaption, isMaximized));
+    }
+
     [Fact]
     public void Settings_RoundTripPositionsByApplicationAndClass()
     {
@@ -55,6 +71,38 @@ public sealed class CaptionPlacementTests
         Assert.Equal(2, loaded.Count);
         Assert.Equal(settings.CaptionPlacements[first], loaded[CaptionPlacement.WindowKey(@"c:\tools\EDITOR.exe", "Editor")]);
         Assert.Equal(settings.CaptionPlacements[second], loaded[second]);
+    }
+
+    [Fact]
+    public void Settings_RoundTripIndependentModesAndPreserveLegacyNormalPosition()
+    {
+        using var folder = new TempFolder();
+        var store = new SettingsStore(Path.Combine(folder.Path, "settings.json"));
+        var settings = new AppSettings();
+        var windowKey = CaptionPlacement.WindowKey(@"C:\Tools\editor.exe", "Editor");
+        var normalKey = CaptionPlacement.KeyForMode(windowKey, CaptionWindowMode.Normal);
+        var maximizedKey = CaptionPlacement.KeyForMode(windowKey, CaptionWindowMode.Maximized);
+        var fullscreenKey = CaptionPlacement.KeyForMode(windowKey, CaptionWindowMode.Fullscreen);
+        var normal = new CaptionPlacement(CaptionPlacementMode.Free, CaptionEdge.Top, .1, .2);
+        var maximized = normal with { X = .3 };
+        var fullscreen = normal with { X = .5 };
+        settings.CaptionPlacements[windowKey] = normal;
+        settings.CaptionPlacements[maximizedKey] = maximized;
+        settings.CaptionPlacements[fullscreenKey] = fullscreen;
+        store.Save(settings);
+
+        var loaded = store.Load().Settings;
+        Assert.Equal(normal, loaded.CaptionPlacements[normalKey]);
+        Assert.Equal(maximized, loaded.CaptionPlacements[maximizedKey]);
+        Assert.Equal(fullscreen, loaded.CaptionPlacements[fullscreenKey]);
+
+        Assert.True(loaded.CaptionPlacements.Remove(maximizedKey));
+        store.Save(loaded);
+
+        var afterReset = store.Load().Settings.CaptionPlacements;
+        Assert.False(afterReset.ContainsKey(maximizedKey));
+        Assert.Equal(normal, afterReset[normalKey]);
+        Assert.Equal(fullscreen, afterReset[fullscreenKey]);
     }
 
     private static WindowRect Rect(int left, int top, int right, int bottom) =>

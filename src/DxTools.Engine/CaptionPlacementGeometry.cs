@@ -5,6 +5,18 @@ namespace DxTools.Engine;
 
 public static class CaptionPlacementGeometry
 {
+    public static CaptionWindowMode GetWindowMode(WindowRect frame, WindowRect monitor, bool hasCaption, bool isMaximized)
+    {
+        // A maximized captioned window can also reach the monitor edges (e.g. with an auto-hidden taskbar).
+        if (!hasCaption && Math.Abs(frame.Left - monitor.Left) <= 1 && Math.Abs(frame.Top - monitor.Top) <= 1
+            && Math.Abs(frame.Right - monitor.Right) <= 1 && Math.Abs(frame.Bottom - monitor.Bottom) <= 1)
+        {
+            return CaptionWindowMode.Fullscreen;
+        }
+
+        return isMaximized ? CaptionWindowMode.Maximized : CaptionWindowMode.Normal;
+    }
+
     public static CaptionPlacement Capture(WindowRect frame, WindowRect panel, CaptionPlacementMode mode, int gap)
     {
         if (mode == CaptionPlacementMode.Free)
