@@ -2,7 +2,7 @@
 
 # DxTools
 
-[![Скачать DxTools 1.0.4 для Windows x64](https://img.shields.io/badge/Download-DxTools--1.0.4--x64.msi-2ea44f?logo=windows&style=flat-square)](https://github.com/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/DxTools/releases/download/v1.0.4/DxTools-1.0.4-x64.msi)
+[![Скачать DxTools 1.0.5 для Windows x64](https://img.shields.io/badge/Download-DxTools--1.0.5--x64.msi-2ea44f?logo=windows&style=flat-square)](https://github.com/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/DxTools/releases/download/v1.0.5/DxTools-1.0.5-x64.msi)
 
 DxTools — открытая утилита для Windows 11, повторяющая ключевые возможности
 DisplayFusion: профили мониторов, мультимониторные панели задач, управление
@@ -10,7 +10,7 @@ DisplayFusion: профили мониторов, мультимониторны
 
 - Лицензия: GNU GPL v2 (`GPL-2.0-only`)
 - Платформа: Windows 11 22H2+ (x64; ARM64 — cross-build), .NET 10
-- Последний опубликованный релиз: [1.0.4](https://github.com/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/DxTools/releases/tag/v1.0.4).
+- Последний опубликованный релиз: [1.0.5](https://github.com/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/DxTools/releases/tag/v1.0.5).
 
 ## Скриншоты
 
@@ -152,7 +152,7 @@ powershell -ExecutionPolicy Bypass -File build/build.ps1 -Configuration Release
 ```
 
 Результат: `artifacts/publish/` (self-contained приложение) и
-`artifacts/DxTools-1.0.4-x64.msi`.
+`artifacts/DxTools-1.0.5-x64.msi`.
 
 Локальная сборка нативной библиотеки без MSVC возможна через portable Zig
 (см. `build/build.ps1`), но эталонной считается сборка MSVC в CI.
