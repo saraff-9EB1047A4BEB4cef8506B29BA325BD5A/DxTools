@@ -4,6 +4,8 @@
 
 [![Скачать DxTools 1.0.5 для Windows x64](https://img.shields.io/badge/Download-DxTools--1.0.5--x64.msi-2ea44f?logo=windows&style=flat-square)](https://github.com/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/DxTools/releases/download/v1.0.5/DxTools-1.0.5-x64.msi)
 
+Страница продукта: <https://saraff-9eb1047a4beb4cef8506b29ba325bd5a.github.io/dxtool/>
+
 DxTools — открытая утилита для Windows 11, повторяющая ключевые возможности
 DisplayFusion: профили мониторов, мультимониторные панели задач, управление
 окнами, обои, горячие клавиши, триггеры и скрипты.
